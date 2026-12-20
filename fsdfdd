@@ -1,0 +1,571 @@
+name: Build Frame Window Counter
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows Mod
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create project files
+        shell: bash
+        run: |
+          mkdir -p src
+
+          cat > mod.json <<'EOF'
+          {
+              "geode": "5.11.2",
+              "gd": {
+                  "win": "2.2081"
+              },
+              "id": "fwc.frame_window_counter",
+              "name": "Frame Window Counter",
+              "version": "v0.1.0",
+              "developer": "FWC",
+              "description": "Frame Window Counter - Experimental macro capture tool.",
+              "settings": {
+                  "enabled": {
+                      "name": "Enable Counter",
+                      "description": "Enable macro input recording",
+                      "type": "bool",
+                      "default": true
+                  },
+                  "show-stats": {
+                      "name": "Show Statistics",
+                      "description": "Show statistics in pause menu",
+                      "type": "bool",
+                      "default": true
+                  },
+                  "record-releases": {
+                      "name": "Record Releases",
+                      "description": "Record button releases",
+                      "type": "bool",
+                      "default": true
+                  },
+                  "record-player2": {
+                      "name": "Record Player 2",
+                      "description": "Record second player inputs",
+                      "type": "bool",
+                      "default": true
+                  }
+              }
+          }
+          EOF
+
+          cat > CMakeLists.txt <<'EOF'
+          cmake_minimum_required(VERSION 3.21)
+
+          project(FrameWindowCounter VERSION 0.1.0)
+
+          set(CMAKE_CXX_STANDARD 20)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+          add_library(${PROJECT_NAME} SHARED
+              src/main.cpp
+          )
+
+          if (NOT DEFINED ENV{GEODE_SDK})
+              message(FATAL_ERROR "GEODE_SDK is missing")
+          endif()
+
+          add_subdirectory(
+              $ENV{GEODE_SDK}
+              ${CMAKE_CURRENT_BINARY_DIR}/geode
+          )
+
+          setup_geode_mod(${PROJECT_NAME})
+          EOF
+
+          cat > src/Recorder.hpp <<'EOF'
+          #pragma once
+
+          #include <vector>
+          #include <string>
+          #include <cstdint>
+          #include <algorithm>
+
+          namespace FWC {
+
+              struct MacroInput {
+
+                  int64_t frame = 0;
+
+                  int button = 1;
+
+                  bool down = false;
+
+                  bool player1 = true;
+              };
+
+              class Recorder {
+
+              public:
+
+                  std::vector<MacroInput> inputs;
+
+                  int clicks = 0;
+
+                  int releases = 0;
+
+                  int player1Clicks = 0;
+
+                  int player2Clicks = 0;
+
+                  int64_t firstFrame = -1;
+
+                  int64_t lastFrame = -1;
+
+                  int64_t lastClickFrame = -1;
+
+                  int64_t lastReleaseFrame = -1;
+
+                  int64_t previousClickFrame = -1;
+
+                  int64_t clickInterval = -1;
+
+                  bool overflow = false;
+
+                  void clear() {
+
+                      inputs.clear();
+
+                      clicks = 0;
+
+                      releases = 0;
+
+                      player1Clicks = 0;
+
+                      player2Clicks = 0;
+
+                      firstFrame = -1;
+
+                      lastFrame = -1;
+
+                      lastClickFrame = -1;
+
+                      lastReleaseFrame = -1;
+
+                      previousClickFrame = -1;
+
+                      clickInterval = -1;
+
+                      overflow = false;
+                  }
+
+                  void record(
+                      int64_t frame,
+                      int button,
+                      bool down,
+                      bool player1
+                  ) {
+
+                      if (inputs.size() >= 500000) {
+
+                          overflow = true;
+
+                          return;
+                      }
+
+                      MacroInput input;
+
+                      input.frame = frame;
+
+                      input.button = button;
+
+                      input.down = down;
+
+                      input.player1 = player1;
+
+                      inputs.push_back(input);
+
+                      if (firstFrame < 0) {
+
+                          firstFrame = frame;
+                      }
+
+                      lastFrame = frame;
+
+                      if (down) {
+
+                          ++clicks;
+
+                          if (player1) {
+
+                              ++player1Clicks;
+
+                          } else {
+
+                              ++player2Clicks;
+                          }
+
+                          previousClickFrame =
+                              lastClickFrame;
+
+                          lastClickFrame = frame;
+
+                          if (previousClickFrame >= 0) {
+
+                              clickInterval =
+                                  lastClickFrame -
+                                  previousClickFrame;
+                          }
+
+                      } else {
+
+                          ++releases;
+
+                          lastReleaseFrame = frame;
+                      }
+                  }
+
+                  std::string frameText(
+                      int64_t frame
+                  ) const {
+
+                      if (frame < 0)
+                          return "--";
+
+                      return std::to_string(frame);
+                  }
+
+                  std::string getStatistics() const {
+
+                      std::string text;
+
+                      text += "FRAME WINDOW COUNTER\n";
+
+                      text += "Version 0.1.0\n";
+
+                      text += "------------------\n";
+
+                      text += "Clicks: ";
+
+                      text += std::to_string(clicks);
+
+                      text += "\nReleases: ";
+
+                      text += std::to_string(releases);
+
+                      text += "\nTotal Inputs: ";
+
+                      text += std::to_string(
+                          inputs.size()
+                      );
+
+                      text += "\nP1 Clicks: ";
+
+                      text += std::to_string(
+                          player1Clicks
+                      );
+
+                      text += "\nP2 Clicks: ";
+
+                      text += std::to_string(
+                          player2Clicks
+                      );
+
+                      text += "\nFirst Frame: ";
+
+                      text += frameText(firstFrame);
+
+                      text += "\nLast Frame: ";
+
+                      text += frameText(lastFrame);
+
+                      text += "\nLast Click: ";
+
+                      text += frameText(
+                          lastClickFrame
+                      );
+
+                      text += "\nLast Release: ";
+
+                      text += frameText(
+                          lastReleaseFrame
+                      );
+
+                      text += "\nClick Interval: ";
+
+                      text += frameText(
+                          clickInterval
+                      );
+
+                      text += "\n------------------\n";
+
+                      if (overflow) {
+
+                          text += "INPUT LIMIT";
+
+                      } else if (inputs.empty()) {
+
+                          text += "WAITING FOR INPUT";
+
+                      } else {
+
+                          text += "INPUT DETECTED";
+                      }
+
+                      return text;
+                  }
+              };
+
+              inline Recorder recorder;
+          }
+          EOF
+
+          cat > src/main.cpp <<'EOF'
+          #include <Geode/Geode.hpp>
+
+          #include <Geode/modify/PlayLayer.hpp>
+
+          #include <Geode/modify/GJBaseGameLayer.hpp>
+
+          #include <Geode/modify/PauseLayer.hpp>
+
+          #include "Recorder.hpp"
+
+          using namespace geode::prelude;
+
+          namespace FWC {
+
+              bool enabled() {
+
+                  return Mod::get()
+                      ->getSettingValue<bool>(
+                          "enabled"
+                      );
+              }
+
+              bool showStats() {
+
+                  return Mod::get()
+                      ->getSettingValue<bool>(
+                          "show-stats"
+                      );
+              }
+
+              bool recordReleases() {
+
+                  return Mod::get()
+                      ->getSettingValue<bool>(
+                          "record-releases"
+                      );
+              }
+
+              bool recordPlayer2() {
+
+                  return Mod::get()
+                      ->getSettingValue<bool>(
+                          "record-player2"
+                      );
+              }
+          }
+
+          $on_mod(Loaded) {
+
+              log::info(
+                  "Frame Window Counter v0.1.0 loaded"
+              );
+
+              FWC::recorder.clear();
+          }
+
+          class $modify(
+              FWCPlayLayer,
+              PlayLayer
+          ) {
+
+              void resetLevel() {
+
+                  FWC::recorder.clear();
+
+                  PlayLayer::resetLevel();
+              }
+
+              void onExit() {
+
+                  FWC::recorder.clear();
+
+                  PlayLayer::onExit();
+              }
+          };
+
+          class $modify(
+              FWCGameLayer,
+              GJBaseGameLayer
+          ) {
+
+              void handleButton(
+                  bool down,
+                  int button,
+                  bool player1
+              ) {
+
+                  auto play = PlayLayer::get();
+
+                  if (
+                      play &&
+                      play == this &&
+                      FWC::enabled()
+                  ) {
+
+                      bool allowed = true;
+
+                      if (
+                          !down &&
+                          !FWC::recordReleases()
+                      ) {
+
+                          allowed = false;
+                      }
+
+                      if (
+                          !player1 &&
+                          !FWC::recordPlayer2()
+                      ) {
+
+                          allowed = false;
+                      }
+
+                      if (allowed) {
+
+                          int64_t frame =
+                              static_cast<int64_t>(
+                                  m_gameState
+                                      .m_currentProgress
+                              );
+
+                          FWC::recorder.record(
+                              frame,
+                              button,
+                              down,
+                              player1
+                          );
+                      }
+                  }
+
+                  GJBaseGameLayer::handleButton(
+                      down,
+                      button,
+                      player1
+                  );
+              }
+          };
+
+          class $modify(
+              FWCPauseLayer,
+              PauseLayer
+          ) {
+
+              void customSetup() {
+
+                  PauseLayer::customSetup();
+
+                  if (!FWC::enabled())
+                      return;
+
+                  if (!FWC::showStats())
+                      return;
+
+                  auto director =
+                      CCDirector::sharedDirector();
+
+                  auto size =
+                      director->getWinSize();
+
+                  auto text =
+                      FWC::recorder.getStatistics();
+
+                  auto label =
+                      CCLabelBMFont::create(
+                          text.c_str(),
+                          "bigFont.fnt"
+                      );
+
+                  if (!label)
+                      return;
+
+                  label->setID(
+                      "fwc-statistics-label"
+                  );
+
+                  label->setAnchorPoint({
+                      0.f,
+                      1.f
+                  });
+
+                  label->setPosition({
+                      8.f,
+                      size.height - 8.f
+                  });
+
+                  label->setScale(0.23f);
+
+                  label->setOpacity(245);
+
+                  if (
+                      FWC::recorder.inputs.empty()
+                  ) {
+
+                      label->setColor({
+                          255,
+                          210,
+                          90
+                      });
+
+                  } else {
+
+                      label->setColor({
+                          100,
+                          255,
+                          150
+                      });
+                  }
+
+                  addChild(label, 10000);
+              }
+          };
+          EOF
+
+      - name: Check generated files
+        shell: bash
+        run: |
+          echo "Project files created successfully"
+          ls -la
+          ls -la src
+          cat mod.json
+
+      - name: Build Geode Mod
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          sdk: "v5.11.2"
+          target: Win64
+
+      - name: Find compiled mod
+        shell: bash
+        run: |
+          mkdir -p output
+
+          find build -type f \
+            -name "*.geode" \
+            -exec cp {} output/ \;
+
+          echo "Compiled files:"
+          ls -la output
+
+      - name: Upload Frame Window Counter
+        uses: actions/upload-artifact@v4
+        with:
+          name: FrameWindowCounter-Windows
+          path: output/*.geode
+          if-no-files-found: error
+          retention-days: 30
