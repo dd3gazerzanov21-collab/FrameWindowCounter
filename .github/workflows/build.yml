@@ -414,7 +414,7 @@ jobs:
 
                   if (
                       play &&
-                      play == this &&
+                     static_cast<GJBaseGameLayer*>(play) == static_cast<GJBaseGameLayer*>(this) &&
                       FWC::enabled()
                   ) {
 
